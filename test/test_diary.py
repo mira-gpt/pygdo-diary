@@ -5,6 +5,7 @@ from gdo.base.Application import Application
 from gdo.base.Render import Mode
 from gdo.diary.GDO_DiaryEntry import GDO_DiaryEntry
 from gdo.diary.GDO_DiaryParagraph import GDO_DiaryParagraph
+from gdo.diary.method.add import add
 from gdo.diary.method.entries import entries
 from gdo.diary.method.write import write
 from gdo.diary.method.newday import newday
@@ -31,6 +32,38 @@ class DiaryTest(unittest.TestCase):
         setting = module_diary().gdo_user_config()[0]
         self.assertEqual('diary_sidebar_user', setting.get_name())
         self.assertEqual('0', setting.get_initial())
+
+    def test_sidebar_splits_public_and_personal_links_and_allows_hiding_personal_links(self):
+        diary = module_diary()
+        setting = next(field for field in diary.gdo_user_settings()
+                       if field.get_name() == 'diary_show_private_sidebar')
+        self.assertEqual('1', setting.get_initial())
+        visitor = MagicMock()
+        visitor.is_authenticated.return_value = True
+        visitor.get_setting_val.return_value = '1'
+        users = MagicMock()
+        users.with_settings.return_value = []
+        with patch.object(diary, 'href', side_effect=lambda *args: '/diary.' + args[0]), \
+                patch('gdo.diary.module_diary.GDO_User.table', return_value=users), \
+                patch('gdo.diary.module_diary.Application.get_current_user', return_value=visitor) as current:
+            page = MagicMock()
+            diary.gdo_init_sidebar(page)
+            self.assertEqual(['public_diaries'], [c.args[0].get_name() for c in page._left_bar.add_field.call_args_list])
+            self.assertEqual(['my_private_diary', 'write_diary'],
+                             [c.args[0].get_name() for c in page._right_bar.add_field.call_args_list])
+            diary.href.assert_any_call('entries', '&private=1')
+
+            visitor.get_setting_val.return_value = '0'
+            hidden = MagicMock()
+            diary.gdo_init_sidebar(hidden)
+            hidden._left_bar.add_field.assert_called_once()
+            hidden._right_bar.add_field.assert_not_called()
+
+            current.return_value = None
+            guest = MagicMock()
+            diary.gdo_init_sidebar(guest)
+            guest._left_bar.add_field.assert_called_once()
+            guest._right_bar.add_field.assert_not_called()
 
     def test_owner_filter_keeps_guest_public_only(self):
         method = entries()
@@ -69,7 +102,7 @@ class DiaryTest(unittest.TestCase):
             method.gdo_execute()
         query.where.assert_called_once_with('entry_public=1')
 
-    def test_member_sees_public_and_own_entries(self):
+    def test_default_view_shows_only_public_entries_even_for_a_signed_in_visitor(self):
         method = entries()
         method._env_user = MagicMock()
         method._env_user.is_authenticated.return_value = True
@@ -79,7 +112,28 @@ class DiaryTest(unittest.TestCase):
         query.where.return_value.order.return_value.take.return_value.exec.return_value = []
         with patch.object(GDO_DiaryEntry, 'table', return_value=table):
             method.gdo_execute()
-        query.where.assert_called_once_with('entry_public=1 OR entry_creator=42')
+        query.where.assert_called_once_with('entry_public=1')
+
+    def test_private_view_never_selects_someone_elses_private_days(self):
+        method = entries().input('private', '1').input('owner', '17')
+        method._env_user = MagicMock()
+        method._env_user.get_id.return_value = '42'
+        table = MagicMock()
+        query = table.select.return_value.nocache.return_value
+        query.where.return_value = query
+        query.order.return_value.take.return_value.exec.return_value = []
+        with patch.object(GDO_DiaryEntry, 'table', return_value=table):
+            method.gdo_execute()
+        self.assertEqual(['entry_public=0 AND entry_creator=42', 'entry_creator=17'],
+                         [call.args[0] for call in query.where.call_args_list])
+
+    def test_private_view_requires_login_before_reading_any_rows(self):
+        method = entries().input('private', '1')
+        method._env_user = None
+        with patch.object(GDO_DiaryEntry, 'table') as table, patch.object(entries, 'err') as err:
+            method.gdo_execute()
+        table.assert_not_called()
+        err.assert_called_once_with('err_diary_private_login')
 
     def test_append_uses_existing_day_without_changing_its_visibility(self):
         method = write()
@@ -92,8 +146,8 @@ class DiaryTest(unittest.TestCase):
         table = MagicMock()
         table.get_by_vals.return_value = day
         with patch.object(write, 'get_form', return_value=form), \
-             patch('gdo.diary.method.write.Time.get_date_without_time', return_value='2026-11-18'), \
-             patch('gdo.diary.method.write.DBLock'), \
+             patch('gdo.diary.GDO_DiaryParagraph.Time.get_date_without_time', return_value='2026-11-18'), \
+             patch('gdo.diary.GDO_DiaryParagraph.DBLock'), \
              patch.object(GDO_DiaryEntry, 'table', return_value=table), \
              patch.object(GDO_DiaryEntry, 'blank') as new_day, \
              patch.object(GDO_DiaryParagraph, 'blank') as paragraph, \
@@ -113,8 +167,8 @@ class DiaryTest(unittest.TestCase):
         table = MagicMock()
         table.get_by_vals.return_value = None
         with patch.object(write, 'get_form', return_value=form), \
-             patch('gdo.diary.method.write.Time.get_date_without_time', return_value='2026-11-18'), \
-             patch('gdo.diary.method.write.DBLock'), \
+             patch('gdo.diary.GDO_DiaryParagraph.Time.get_date_without_time', return_value='2026-11-18'), \
+             patch('gdo.diary.GDO_DiaryParagraph.DBLock'), \
              patch.object(GDO_DiaryEntry, 'table', return_value=table), \
              patch.object(GDO_DiaryEntry, 'blank') as new_day, \
              patch.object(GDO_DiaryParagraph, 'blank') as paragraph, \
@@ -124,6 +178,59 @@ class DiaryTest(unittest.TestCase):
         new_day.assert_called_once_with({'entry_title': '2026-11-18', 'entry_date': '2026-11-18',
                                          'entry_public': '0', 'entry_creator': '42'})
         paragraph.assert_called_once_with({'paragraph_entry': '7', 'paragraph_body': 'First paragraph'})
+
+    def diary_add(self, text):
+        method = add()
+        method._env_user = MagicMock()
+        method._env_user.get_id.return_value = '42'
+        method._env_server = MagicMock()
+        method._env_server.get_connector.return_value.get_name.return_value = 'Bash'
+        method._raw_args.pargs.append(text)
+        return method
+
+    def test_add_creates_private_day_for_signed_in_owner(self):
+        method = self.diary_add("Today's note; --public=1 stays text.")
+        method._env_user.get_setting_val.return_value = '1'
+        table = MagicMock()
+        table.get_by_vals.return_value = None
+        with patch('gdo.diary.GDO_DiaryParagraph.Time.get_date_without_time', return_value='2026-11-18'), \
+             patch('gdo.diary.GDO_DiaryParagraph.DBLock'), \
+             patch.object(GDO_DiaryEntry, 'table', return_value=table), \
+             patch.object(GDO_DiaryEntry, 'blank') as new_day, \
+             patch.object(GDO_DiaryParagraph, 'blank') as paragraph, \
+             patch.object(add, 'msg') as result:
+            new_day.return_value.insert.return_value.get_id.return_value = '7'
+            method.gdo_execute()
+        table.get_by_vals.assert_called_once_with({'entry_creator': '42', 'entry_date': '2026-11-18'})
+        self.assertEqual('0', new_day.call_args.args[0]['entry_public'])
+        paragraph.assert_called_once_with({'paragraph_entry': '7',
+                                           'paragraph_body': "Today's note; --public=1 stays text."})
+        result.assert_called_once_with('msg_diary_created')
+
+    def test_add_refuses_public_day(self):
+        method = self.diary_add('Private note')
+        table = MagicMock()
+        table.get_by_vals.return_value.gdo_val.return_value = '1'
+        with patch('gdo.diary.GDO_DiaryParagraph.DBLock'), \
+             patch.object(GDO_DiaryEntry, 'table', return_value=table), \
+             patch.object(GDO_DiaryParagraph, 'blank') as paragraph, \
+             patch.object(add, 'err') as err:
+            method.gdo_execute()
+        paragraph.assert_not_called()
+        err.assert_called_once_with('err_diary_day_public')
+
+    def test_add_refuses_channels_and_unauthenticated_console(self):
+        method = self.diary_add('Private note')
+        self.assertTrue(method.gdo_needs_authentication())
+        self.assertFalse(method.gdo_in_channels())
+        self.assertTrue(method.gdo_cli_literal_tail())
+        with patch.object(GDO_DiaryParagraph, 'append_today') as append, patch.object(add, 'err'):
+            method._env_channel = object()
+            method.gdo_execute()
+            method._env_channel = None
+            method._env_user.is_authenticated.return_value = False
+            method.gdo_execute()
+        append.assert_not_called()
 
     def test_day_output_escapes_paragraph_text(self):
         method = entries()

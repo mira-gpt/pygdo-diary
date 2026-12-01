@@ -1,6 +1,7 @@
 import html
 
 from gdo.base.Method import Method
+from gdo.core.GDT_Bool import GDT_Bool
 from gdo.core.GDT_UInt import GDT_UInt
 from gdo.diary.GDO_DiaryEntry import GDO_DiaryEntry
 from gdo.diary.GDO_DiaryParagraph import GDO_DiaryParagraph
@@ -8,7 +9,7 @@ from gdo.message.GDT_HTML import GDT_HTML
 
 
 class entries(Method):
-    """Display public days and the authenticated visitor's own days."""
+    """Display public days, or the authenticated visitor's private days."""
 
     def gdo_needs_authentication(self):
         return False
@@ -17,13 +18,17 @@ class entries(Method):
         return 'web'
 
     def gdo_parameters(self):
-        return [GDT_UInt('owner').min(1).not_null(False)]
+        return [GDT_UInt('owner').min(1).not_null(False),
+                GDT_Bool('private').initial('0').not_null()]
 
     def gdo_execute(self):
         user = self._env_user
+        authenticated = user and user.is_authenticated()
         where = 'entry_public=1'
-        if user and user.is_authenticated():
-            where += f' OR entry_creator={int(user.get_id())}'
+        if self.param_value('private'):
+            if not authenticated:
+                return self.err('err_diary_private_login')
+            where = f'entry_public=0 AND entry_creator={int(user.get_id())}'
         query = GDO_DiaryEntry.table().select().nocache().where(where)
         owner = self.param_val('owner')
         if owner:

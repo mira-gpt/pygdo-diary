@@ -1,3 +1,4 @@
+from gdo.base.Application import Application
 from gdo.base.GDO_Module import GDO_Module
 from gdo.core.GDT_Bool import GDT_Bool
 from gdo.core.GDO_User import GDO_User
@@ -13,7 +14,10 @@ class module_diary(GDO_Module):
         return [GDO_DiaryEntry, GDO_DiaryParagraph]
 
     def gdo_user_settings(self):
-        return [GDT_Bool('diary_default_public').not_null().initial('0')]
+        return [
+            GDT_Bool('diary_default_public').not_null().initial('0'),
+            GDT_Bool('diary_show_private_sidebar').not_null().initial('1'),
+        ]
 
     def gdo_user_config(self):
         return [GDT_Bool('diary_sidebar_user').not_null().initial('0')]
@@ -22,8 +26,13 @@ class module_diary(GDO_Module):
         return 'entries'
 
     def gdo_init_sidebar(self, page):
-        page._left_bar.add_field(GDT_Link().href(self.href('entries')).text('mt_diary_entries'))
-        page._left_bar.add_field(GDT_Link().href(self.href('write')).text('mt_diary_write'))
+        page._left_bar.add_field(GDT_Link('public_diaries').href(self.href('entries')).text('mt_diary_entries'))
+        visitor = Application.get_current_user()
+        if (visitor and visitor.is_authenticated()
+                and visitor.get_setting_val('diary_show_private_sidebar') != '0'):
+            page._right_bar.add_field(GDT_Link('my_private_diary').href(self.href('entries', '&private=1'))
+                                      .text('diary_my_private'))
+            page._right_bar.add_field(GDT_Link('write_diary').href(self.href('write')).text('mt_diary_write'))
         for user in GDO_User.table().with_settings([('diary_sidebar_user', '=', '1')]):
             owner = int(user.get_id())
             day = GDO_DiaryEntry.table().select().nocache().where(
