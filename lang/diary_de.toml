@@ -1,5 +1,6 @@
 module_diary = "Tagebuch"
 mt_diary_entries = "Öffentliche Tagebücher"
+diary_sidebar_entry = "Tagebuch von %s"
 diary_my_private = "Mein privates Tagebuch"
 mt_diary_write = "Ins Tagebuch schreiben"
 err_diary_private_login = "Melde dich an, um dein privates Tagebuch zu lesen."
