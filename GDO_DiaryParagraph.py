@@ -18,20 +18,16 @@ class GDO_DiaryParagraph(GDO):
         ]
 
     @classmethod
-    def append_today(cls, owner, body, *, title=None, public='0', private_only=False):
+    def append_today(cls, owner, body, *, title=None):
         date = Time.get_date_without_time()
         with DBLock(f'diary:{owner}:{date}'):
             day = GDO_DiaryEntry.table().get_by_vals({
                 'entry_creator': owner, 'entry_date': date,
             })
-            if day and private_only and day.gdo_val('entry_public') != '0':
-                return False
             if not day:
                 day = GDO_DiaryEntry.blank({
                     'entry_title': title or date,
                     'entry_date': date,
-                    'entry_public': public,
                     'entry_creator': owner,
                 }).insert()
             cls.blank({'paragraph_entry': day.get_id(), 'paragraph_body': body}).insert()
-        return True

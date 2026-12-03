@@ -31,10 +31,10 @@ class newday(MethodForm):
             })
             if existing:
                 return self.err('err_diary_day_exists')
+            form = self.get_form()
             GDO_DiaryEntry.blank({
-                'entry_title': self.get_form().get_field('title').get_val(),
+                'entry_title': form.get_field('title').get_val(),
                 'entry_date': date,
-                'entry_public': self._env_user.get_setting_val('diary_default_public'),
                 'entry_creator': str(owner),
             }).insert()
         return self.msg('msg_diary_day_created')
