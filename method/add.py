@@ -1,7 +1,8 @@
 from gdo.base.Method import Method
 from gdo.core.GDT_Text import GDT_Text
+from gdo.diary.DiaryAccess import DIARY_ACL_SETTING
 from gdo.diary.GDO_DiaryParagraph import GDO_DiaryParagraph
-from gdo.user.GDT_ACL import ACL_SETTING, PRIVATE
+from gdo.user.GDT_ACL import PRIVATE
 
 
 class add(Method):
@@ -26,7 +27,7 @@ class add(Method):
                 or not self._env_server or not self.allows_connector()):
             return self.err('err_diary_add_private')
         owner = self._env_user.get_id()
-        if self._env_user.get_setting_val(ACL_SETTING) != PRIVATE:
+        if self._env_user.get_setting_val(DIARY_ACL_SETTING) != PRIVATE:
             return self.err('err_diary_day_public')
         GDO_DiaryParagraph.append_today(owner, self.param_val('body'))
         return self.msg('msg_diary_created')

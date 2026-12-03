@@ -1,24 +1,20 @@
 # Diary
 
 A small PyGDO diary / blog module. Each user has one entry per UTC day, with
-separately timestamped paragraphs in chronological order. The account's
-**Default visibility** (`user_default_acl`) applies to all of its diary days,
-including past days. It defaults to **Only me**; the other choices are
+separately timestamped paragraphs in chronological order. Each user's
+**Diary visibility** applies to all of their diary days, including past days,
+and does not affect anything outside Diary. It defaults to **Only me**; the other choices are
 **Friends only** and **Public**. There is no per-day override. Changing this
-setting can share or hide the entire diary. The left sidebar lists public
-diaries. Every signed-in user has
-**My private diary**, **Friends-only diaries**, and **Write a diary paragraph** in
-the right sidebar.
-Each view lists up to 100 days and the private view shows only the signed-in
-user's own private days. The friends-only view shows the visitor's own
-friends-only days and those of confirmed friends. Pending or removed friendships
-do not grant access. If Friends is disabled, only the author can read the day.
-The public view and featured sidebar links stay public-only. The user setting
-`diary_show_private_sidebar` hides the right-hand shortcuts when disabled;
-it does not change access or publication.
-Staff can enable the `diary_sidebar_user` user configuration to add a sidebar
-link to a user's diary when that user has at least one public day. Multiple
-users may be featured. Links do not expose private days to other visitors.
+setting can share or hide the entire diary. Existing choices remain stored
+under the original internal key `user_default_acl`. **Diaries** on the left
+lists one row per readable diary with at least one day. **My Diary** on the
+right opens the signed-in user's own diary, including the link to write.
+The diary view opens and scrolls to the newest day at the bottom; other days
+can be expanded, and earlier pages contain up to 100 days each.
+Pending or removed friendships do not grant access. If Friends is disabled,
+friends-only diaries are visible only to their authors.
+The `diary_show_private_sidebar` setting hides the right-hand shortcut without
+changing access or publication. Existing `diary.entries` bookmarks still work.
 
 Install the module with PyGDO's module installer; `friends` and `markdown` must
 be present in the checkout, with their Python requirements installed. Then visit
@@ -38,7 +34,7 @@ chat, use it in a private conversation and quote titles containing spaces. It
 does not overwrite or retitle an existing day. To append from an authenticated
 private Bash or TCP console, use `$diary.add Your paragraph here` (or your
 console's configured prefix). The command writes to your own account and refuses
-to append while the account's default visibility is not **Only me**. Its
+to append while diary visibility is not **Only me**. Its
 reply does not echo the paragraph. `diary.write` is still available on the web.
 Console input may be logged or visible on a shared screen; use the web form for
 personal entries when the console is shared.

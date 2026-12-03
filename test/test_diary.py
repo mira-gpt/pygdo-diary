@@ -5,21 +5,25 @@ from unittest.mock import MagicMock, patch
 from gdo.base.Application import Application
 from gdo.base.ParseArgs import ParseArgs
 from gdo.base.Render import Mode
-from gdo.diary.DiaryAccess import audience_where, friends_where
+from gdo.diary.DiaryAccess import DIARY_ACL_SETTING, audience_where, friends_where
 from gdo.diary.GDO_DiaryEntry import GDO_DiaryEntry
 from gdo.diary.GDO_DiaryParagraph import GDO_DiaryParagraph
 from gdo.diary.method.add import add
+from gdo.diary.method.diaries import diaries
 from gdo.diary.method.entries import entries
+from gdo.diary.method.view import view
 from gdo.diary.method.write import write
 from gdo.diary.method.newday import newday
 from gdo.diary.module_diary import module_diary
-from gdo.user.GDT_ACL import ACL_SETTING, PRIVATE, PUBLIC, GDT_ACL
+from gdo.friends.GDT_FriendsACL import GDT_FriendsACL
+from gdo.user.GDT_ACL import PRIVATE, PUBLIC, GDT_ACL
 from gdo.user.module_user import module_user
 
 
 class DiaryTest(unittest.TestCase):
     def setUp(self):
         Application.mode(Mode.render_html)
+        self.enterContext(patch('gdo.diary.DiaryAccess.ModuleLoader.instance', return_value=None))
 
     def test_private_by_default(self):
         creator = MagicMock()
@@ -30,14 +34,20 @@ class DiaryTest(unittest.TestCase):
         self.assertIn('friends', module_diary().gdo_dependencies())
         self.assertIn('markdown', module_diary().gdo_dependencies())
 
-    def test_user_setting_is_private_by_default(self):
-        with patch('gdo.user.module_user.ModuleLoader.instance', return_value=None), \
-             patch.object(Application, 'get_lang_iso', return_value='en'):
-            setting, = [f for f in module_user().gdo_user_settings() if f.get_name() == ACL_SETTING]
+    def test_diary_owns_the_existing_setting_and_defaults_to_private(self):
+        with patch.object(Application, 'get_lang_iso', return_value='en'):
+            self.assertNotIn(DIARY_ACL_SETTING, [f.get_name() for f in module_user().gdo_user_settings()])
+            setting, = [f for f in module_diary().gdo_user_settings() if f.get_name() == DIARY_ACL_SETTING]
         self.assertIsInstance(setting, GDT_ACL)
         self.assertEqual('0', setting.get_initial())
+        self.assertEqual('user_default_acl', setting.get_name())
 
-    def test_sidebar_flag_is_staff_user_config_and_off_by_default(self):
+    def test_diary_setting_has_friends_choice_when_friends_is_enabled(self):
+        with patch('gdo.diary.module_diary.friends_enabled', return_value=True):
+            setting, = [f for f in module_diary().gdo_user_settings() if f.get_name() == DIARY_ACL_SETTING]
+        self.assertIsInstance(setting, GDT_FriendsACL)
+
+    def test_legacy_sidebar_flag_keeps_its_enum_key(self):
         setting = module_diary().gdo_user_config()[0]
         self.assertEqual('diary_sidebar_user', setting.get_name())
         self.assertEqual('0', setting.get_initial())
@@ -50,18 +60,16 @@ class DiaryTest(unittest.TestCase):
         visitor = MagicMock()
         visitor.is_authenticated.return_value = True
         visitor.get_setting_val.return_value = '1'
-        users = MagicMock()
-        users.with_settings.return_value = []
+        visitor.get_id.return_value = '42'
         with patch.object(diary, 'href', side_effect=lambda *args: '/diary.' + args[0]), \
-                patch('gdo.diary.module_diary.GDO_User.table', return_value=users), \
                 patch('gdo.diary.module_diary.Application.get_current_user', return_value=visitor) as current:
             page = MagicMock()
             diary.gdo_init_sidebar(page)
-            self.assertEqual(['public_diaries'], [c.args[0].get_name() for c in page._left_bar.add_field.call_args_list])
-            self.assertEqual(['my_private_diary', 'friends_diaries', 'write_diary'],
+            self.assertEqual(['diary_directory'], [c.args[0].get_name() for c in page._left_bar.add_field.call_args_list])
+            self.assertEqual(['my_diary'],
                              [c.args[0].get_name() for c in page._right_bar.add_field.call_args_list])
-            diary.href.assert_any_call('entries', '&private=1')
-            diary.href.assert_any_call('entries', '&friends=1')
+            diary.href.assert_any_call('diaries')
+            diary.href.assert_any_call('view', '&owner=42')
 
             visitor.get_setting_val.return_value = '0'
             hidden = MagicMock()
@@ -87,6 +95,95 @@ class DiaryTest(unittest.TestCase):
             method.gdo_execute()
         self.assertEqual([audience_where(PUBLIC), 'entry_creator=42'],
                          [call.args[0] for call in query.where.call_args_list])
+
+    def test_directory_lists_visible_owners_once(self):
+        database = sqlite3.connect(':memory:')
+        self.addCleanup(database.close)
+        database.executescript('''
+            CREATE TABLE gdo_user (user_id INTEGER);
+            CREATE TABLE gdo_diaryentry (entry_creator INTEGER);
+            CREATE TABLE gdo_usersetting (uset_user INTEGER, uset_key TEXT, uset_val TEXT);
+            CREATE TABLE gdo_friendship (friend_low INTEGER, friend_high INTEGER, friend_confirmed INTEGER);
+            INSERT INTO gdo_user VALUES (1),(2),(3),(4),(5),(6);
+            INSERT INTO gdo_diaryentry VALUES (1),(1),(2),(3),(4),(5);
+            INSERT INTO gdo_usersetting VALUES (1,'user_default_acl','1'),(2,'user_default_acl','2'),
+                (3,'user_default_acl','2'),(6,'user_default_acl','1');
+            INSERT INTO gdo_friendship VALUES (2,4,1),(3,4,0);
+        ''')
+        method = diaries()
+        table = MagicMock()
+        query = table.select.return_value.nocache.return_value
+        viewer = MagicMock()
+        viewer.get_id.return_value = '4'
+
+        def listed(user):
+            method._env_user = user
+            method.gdo_table_query()
+            scope = query.where.call_args.args[0]
+            return database.execute(f'SELECT user_id FROM gdo_user WHERE {scope} ORDER BY user_id').fetchall()
+
+        with patch.object(method, 'gdo_table', return_value=table), \
+             patch('gdo.diary.DiaryAccess.friends_enabled', return_value=True), \
+             patch('gdo.friends.FriendService.FriendService.member_id', return_value=4):
+            self.assertEqual([(1,)], listed(None))
+            self.assertEqual([(1,), (2,), (4,)], listed(viewer))
+            database.execute('UPDATE gdo_friendship SET friend_confirmed=0 WHERE friend_low=2')
+            self.assertEqual([(1,), (4,)], listed(viewer))
+
+    def test_view_opens_only_the_newest_day_and_shows_it_last(self):
+        method = view()
+        method._env_user = MagicMock()
+        method._env_user.get_id.return_value = '42'
+        self.assertIsNone(method.param_value('owner'))
+        table, module = MagicMock(), MagicMock()
+        module.href.return_value = '/diary.write.html'
+        query = table.select.return_value.nocache.return_value
+        query.where.return_value = query
+        older, newer = MagicMock(), MagicMock()
+        for day, date, title in ((older, '2026-11-18', 'Older'), (newer, '2026-11-20', '<Newest>')):
+            day.gdo_val.side_effect = {'entry_title': title, 'entry_date': date}.__getitem__
+        query.order.return_value.limit.return_value.exec.return_value = [newer, older]
+        with patch.object(GDO_DiaryEntry, 'table', return_value=table), \
+             patch.object(method, 'gdo_module', return_value=module), \
+             patch.object(Application, 'header') as header, \
+             patch('gdo.diary.method.view.render_paragraphs', return_value='<p>Day text</p>'):
+            rendered = method.gdo_execute().render_html()
+        header.assert_called_once_with('Cache-Control', 'private, no-store')
+        self.assertIn('href="/diary.write.html"', rendered)
+        self.assertEqual(1, rendered.count(' open>'))
+        self.assertLess(rendered.index('Older'), rendered.index('&lt;Newest&gt;'))
+        self.assertIn('<details id="diary-newest" open>', rendered)
+        self.assertIn('scrollIntoView()', module.add_js_inline.call_args.args[0])
+
+    def test_directory_links_the_escaped_owner_name_to_diary_view(self):
+        method, owner, module = diaries(), MagicMock(), MagicMock()
+        owner.get_id.return_value = '42'
+        owner.get_displayname.return_value = '<Duck>'
+        module.href.return_value = '/diary.view.html?_lang=en&owner=42'
+        with patch.object(method, 'gdo_module', return_value=module):
+            cell = method.render_user_displayname(None, owner)
+        module.href.assert_called_once_with('view', '&owner=42')
+        self.assertIn('href="/diary.view.html?_lang=en&amp;owner=42"', cell)
+        self.assertIn('&lt;Duck&gt;', cell)
+
+    def test_view_does_not_read_paragraphs_or_owner_details_for_unavailable_diary(self):
+        method = view()
+        method._env_user = None
+        method.input('owner', '42')
+        table = MagicMock()
+        query = table.select.return_value.nocache.return_value
+        query.where.return_value = query
+        query.order.return_value.limit.return_value.exec.return_value = []
+        with patch.object(GDO_DiaryEntry, 'table', return_value=table), \
+             patch.object(Application, 'header'), patch.object(method, 'err') as error, \
+             patch('gdo.diary.method.view.GDO_User.table') as owners, \
+             patch('gdo.diary.method.view.render_paragraphs') as paragraphs:
+            method.gdo_execute()
+        self.assertEqual(['entry_creator=42', audience_where(PUBLIC)],
+                         [call.args[0] for call in query.where.call_args_list])
+        error.assert_called_once_with('err_diary_unavailable')
+        owners.assert_not_called()
+        paragraphs.assert_not_called()
 
     def test_write_form_has_no_per_entry_visibility(self):
         form = MagicMock()

@@ -1,13 +1,10 @@
-import html
-
 from gdo.base.Application import Application
 from gdo.base.Method import Method
 from gdo.core.GDT_Bool import GDT_Bool
 from gdo.core.GDT_UInt import GDT_UInt
 from gdo.diary.GDO_DiaryEntry import GDO_DiaryEntry
-from gdo.diary.GDO_DiaryParagraph import GDO_DiaryParagraph
 from gdo.diary.DiaryAccess import audience_where, friends_where
-from gdo.markdown.MDConvert import MDConvert
+from gdo.diary.DiaryRender import day_heading, render_paragraphs
 from gdo.message.GDT_HTML import GDT_HTML
 from gdo.user.GDT_ACL import PRIVATE, PUBLIC
 
@@ -48,15 +45,6 @@ class entries(Method):
             'entry_date DESC, entry_id DESC').take(100).exec()
         sections = []
         for day in days:
-            day_id = int(day.get_id())
-            paragraphs = GDO_DiaryParagraph.table().select().nocache().where(
-                f'paragraph_entry={day_id}').order('paragraph_created ASC, paragraph_id ASC').exec()
-            parts = []
-            for paragraph in paragraphs:
-                stamp = html.escape(str(paragraph.gdo_val('paragraph_created') or ''))
-                body = MDConvert.user_html(paragraph.gdo_val('paragraph_body') or '')
-                parts.append(f'<div class="diary-paragraph"><time>{stamp} UTC</time>{body}</div>')
-            title = html.escape(str(day.gdo_val('entry_title') or ''))
-            date = html.escape(str(day.gdo_val('entry_date') or ''))
-            sections.append(f'<section><h2>{title}</h2><p>{date} (UTC)</p>{"".join(parts)}</section>')
+            title, date = day_heading(day)
+            sections.append(f'<section><h2>{title}</h2><p>{date} (UTC)</p>{render_paragraphs(day.get_id())}</section>')
         return GDT_HTML().html(''.join(sections))
